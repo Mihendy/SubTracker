@@ -24,23 +24,26 @@ class SubscriptionListService(
             }
         }
         scope.launch loads@ {
-            state.map { it.loadId }.distinctUntilChanged().collect { id ->
-                this@loads.launch {
-                    val action = try {
-                        repository.load()
-                        SubscriptionListAction.Loaded(id, checkNotNull(repository.items.value))
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Timber.e(e, "Не удалось загрузить подписки")
-                        SubscriptionListAction.LoadFailed(id)
+            state.map { (it.content as? ListContent.Loading)?.requestId }
+                .distinctUntilChanged()
+                .filterNotNull()
+                .collect { id ->
+                    this@loads.launch {
+                        val action = try {
+                            repository.load()
+                            SubscriptionListAction.Loaded(id, checkNotNull(repository.items.value))
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Timber.e(e, "Не удалось загрузить подписки")
+                            SubscriptionListAction.LoadFailed(id)
+                        }
+                        dispatch(action)
                     }
-                    dispatch(action)
                 }
-            }
         }
         scope.launch mutations@ {
-            state.map { it.mutation }.distinctUntilChanged().collect { mutation ->
+            state.map { it.screen.mutation }.distinctUntilChanged().collect { mutation ->
                 if (mutation != null) {
                     // Сборщик продолжает наблюдать за состоянием, пока выполняется запись.
                     this@mutations.launch {

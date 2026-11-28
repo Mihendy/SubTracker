@@ -23,7 +23,7 @@ fun SubscriptionListRoute(
     val snackbar = remember { SnackbarHostState() }
     val resources = LocalResources.current
 
-    val editor = state.editor
+    val editor = state.screen.editor
     LaunchedEffect(editor) {
         if (editor != null) {
             onOpen(editor.id)
@@ -31,7 +31,7 @@ fun SubscriptionListRoute(
         }
     }
 
-    val notice = state.notice
+    val notice = state.screen.notice
     LaunchedEffect(notice, resources) {
         if (notice == null) return@LaunchedEffect
         val result = when (notice) {

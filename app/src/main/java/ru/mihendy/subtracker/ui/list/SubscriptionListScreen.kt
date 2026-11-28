@@ -66,8 +66,7 @@ fun SubscriptionListScreen(
     onAction: (SubscriptionListAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val items = state.items
-    state.confirming?.let { subscription ->
+    state.screen.confirming?.let { subscription ->
         AlertDialog(
             onDismissRequest = { onAction(SubscriptionListAction.CancelDelete) },
             text = { Text(stringResource(R.string.edit_delete_confirm, subscription.name)) },
@@ -99,32 +98,34 @@ fun SubscriptionListScreen(
         val contentModifier = Modifier
             .fillMaxSize()
             .padding(innerPadding)
-        when {
-            state.loadFailed -> Box(contentModifier, contentAlignment = Alignment.Center) {
+        when (val content = state.content) {
+            is ListContent.Failed -> Box(contentModifier, contentAlignment = Alignment.Center) {
                 TextButton(onClick = { onAction(SubscriptionListAction.Reload) }) {
                     Text(stringResource(R.string.list_retry))
                 }
             }
 
-            items == null -> Box(contentModifier, contentAlignment = Alignment.Center) {
+            is ListContent.Loading -> Box(contentModifier, contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
 
-            items.isEmpty() -> Box(contentModifier.padding(16.dp), contentAlignment = Alignment.Center) {
-                Text(
-                    text = stringResource(R.string.list_empty),
-                    style = MaterialTheme.typography.bodyLarge,
-                    textAlign = TextAlign.Center,
+            is ListContent.Loaded -> if (content.items.isEmpty()) {
+                Box(contentModifier.padding(16.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = stringResource(R.string.list_empty),
+                        style = MaterialTheme.typography.bodyLarge,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            } else {
+                SubscriptionList(
+                    items = content.items,
+                    confirming = state.screen.confirming,
+                    canDelete = state.screen.mutation == null,
+                    onAction = onAction,
+                    modifier = contentModifier,
                 )
             }
-
-            else -> SubscriptionList(
-                items = items,
-                confirming = state.confirming,
-                canDelete = state.mutation == null,
-                onAction = onAction,
-                modifier = contentModifier,
-            )
         }
     }
 }
@@ -267,7 +268,7 @@ private val previewItems = listOf(
 private fun ListPreview() {
     SubTrackerTheme(dynamicColor = false) {
         SubscriptionListScreen(
-            state = SubscriptionListState(items = previewItems),
+            state = SubscriptionListState(content = ListContent.Loaded(1, previewItems)),
             snackbarHostState = remember { SnackbarHostState() },
             onAction = {},
         )
@@ -279,7 +280,7 @@ private fun ListPreview() {
 private fun EmptyPreview() {
     SubTrackerTheme(dynamicColor = false) {
         SubscriptionListScreen(
-            state = SubscriptionListState(items = emptyList()),
+            state = SubscriptionListState(content = ListContent.Loaded(1, emptyList())),
             snackbarHostState = remember { SnackbarHostState() },
             onAction = {},
         )
@@ -291,7 +292,7 @@ private fun EmptyPreview() {
 private fun LoadingPreview() {
     SubTrackerTheme(dynamicColor = false) {
         SubscriptionListScreen(
-            state = SubscriptionListState(items = null),
+            state = SubscriptionListState(),
             snackbarHostState = remember { SnackbarHostState() },
             onAction = {},
         )

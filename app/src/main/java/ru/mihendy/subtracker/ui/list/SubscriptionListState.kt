@@ -4,10 +4,22 @@ import ru.mihendy.subtracker.data.Subscription
 import ru.mihendy.subtracker.data.SubscriptionId
 
 data class SubscriptionListState(
-    val items: List<Subscription>? = null,
-    val loadId: Long = 1,
-    val loading: Boolean = true,
-    val loadFailed: Boolean = false,
+    val content: ListContent = ListContent.Loading(requestId = 1),
+    val screen: ListScreenState = ListScreenState(),
+)
+
+sealed interface ListContent {
+    val requestId: Long
+
+    data class Loading(override val requestId: Long) : ListContent
+    data class Loaded(
+        override val requestId: Long,
+        val items: List<Subscription>,
+    ) : ListContent
+    data class Failed(override val requestId: Long) : ListContent
+}
+
+data class ListScreenState(
     val confirming: Subscription? = null,
     val mutation: ListMutation? = null,
     val notice: ListNotice? = null,
