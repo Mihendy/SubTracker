@@ -165,12 +165,20 @@ class SubscriptionJsonTest {
             "color" to 1.5,
             "isActive" to "yes",
             "endDate" to 0.5,
-            "note" to JSONObject.NULL,
         )
         for ((field, value) in invalidFields) {
             assertNull(field, Subscription.parse(minimal.json.put(field, value)))
         }
         assertNull(Subscription.parse(minimal.json.put("note", 42)))
+    }
+
+    @Test
+    fun parse_explicitNullForNullableFields_isEquivalentToMissingFields() {
+        val json = minimal.json
+            .put("color", JSONObject.NULL)
+            .put("endDate", JSONObject.NULL)
+            .put("note", JSONObject.NULL)
+        assertEquals(minimal, Subscription.parse(json))
     }
 
     @Test

@@ -6,6 +6,9 @@ import org.json.JSONException
 import timber.log.Timber
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.time.LocalDate
 
 /**
@@ -110,17 +113,40 @@ class SubscriptionStorage(private val file: File) {
      *   (ошибка уже залогирована, данные в памяти не теряются).
      */
     fun save(): Boolean {
-        val array = JSONArray()
-        _items.forEach { array.put(it.json) }
         return try {
-            file.parentFile?.mkdirs()
-            file.writeText(array.toString())
-            Timber.i("Сохранено подписок: %d в %s", _items.size, file.path)
+            writeSnapshot(_items)
             true
         } catch (e: IOException) {
             Timber.e(e, "Не удалось записать %d подписок в %s", _items.size, file.path)
             false
         }
+    }
+
+    /** Заменяет файл атомарно и обновляет память только после успешной записи. */
+    fun replace(items: List<Subscription>) {
+        val snapshot = items.associateBy { it.uid }.values.toList()
+        writeSnapshot(snapshot)
+        _items.clear()
+        _items.addAll(snapshot)
+    }
+
+    private fun writeSnapshot(items: List<Subscription>) {
+        val array = JSONArray()
+        items.forEach { array.put(it.json) }
+        val target = file.absoluteFile.toPath()
+        val directory = Files.createDirectories(target.parent)
+        val temporary = Files.createTempFile(directory, "subscriptions-", ".tmp")
+        try {
+            Files.write(temporary, array.toString().toByteArray(Charsets.UTF_8))
+            Files.move(temporary, target, ATOMIC_MOVE, REPLACE_EXISTING)
+        } finally {
+            try {
+                Files.deleteIfExists(temporary)
+            } catch (e: IOException) {
+                Timber.w(e, "Не удалось удалить временный файл %s", temporary)
+            }
+        }
+        Timber.i("Сохранено подписок: %d в %s", items.size, file.path)
     }
 
     /**

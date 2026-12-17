@@ -18,11 +18,6 @@ class SubscriptionListService(
         state: StateFlow<SubscriptionListState>,
         dispatch: (SubscriptionListAction) -> Unit,
     ) {
-        scope.launch {
-            repository.items.filterNotNull().collect {
-                dispatch(SubscriptionListAction.ItemsChanged(it))
-            }
-        }
         scope.launch loads@ {
             state.map { (it.content as? ListContent.Loading)?.requestId }
                 .distinctUntilChanged()
@@ -30,8 +25,7 @@ class SubscriptionListService(
                 .collect { id ->
                     this@loads.launch {
                         val action = try {
-                            repository.load()
-                            SubscriptionListAction.Loaded(id, checkNotNull(repository.items.value))
+                            SubscriptionListAction.Loaded(id, repository.load())
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -39,8 +33,16 @@ class SubscriptionListService(
                             SubscriptionListAction.LoadFailed(id)
                         }
                         dispatch(action)
+                        if (action is SubscriptionListAction.Loaded) {
+                            repository.refreshFromBackend()
+                        }
                     }
                 }
+        }
+        scope.launch {
+            repository.items.filterNotNull().collect {
+                dispatch(SubscriptionListAction.ItemsChanged(it))
+            }
         }
         scope.launch mutations@ {
             state.map { it.screen.mutation }.distinctUntilChanged().collect { mutation ->
