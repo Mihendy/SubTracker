@@ -1,6 +1,19 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+}
+
+val localProperties = Properties().apply {
+    val local = rootProject.file("local.properties")
+    if (local.isFile) local.inputStream().use { load(it) }
+}
+val yandexClientId = localProperties.getProperty("YANDEX_CLIENT_ID", "").trim()
+
+val hiveToken = localProperties.getProperty("HIVE_BEARER_TOKEN", "").trim()
+require(hiveToken.all { it.isLetterOrDigit() || it in "._~+-/=" }) {
+    "Укажите HIVE_BEARER_TOKEN без префикса Bearer и кавычек"
 }
 
 android {
@@ -16,11 +29,25 @@ android {
         versionCode = 1
         versionName = "1.0"
 
+        // Манифест SDK требует идентификатор даже в сборке без входа через Яндекс.
+        manifestPlaceholders["YANDEX_CLIENT_ID"] = yandexClientId.ifEmpty { "subtrackerdisabled" }
+        buildConfigField("String", "HIVE_BEARER_TOKEN", "\"$hiveToken\"")
+        buildConfigField("boolean", "SYNC_ENABLED", (yandexClientId.isNotEmpty() && hiveToken.isNotEmpty()).toString())
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
+        debug {
+            val raw = localProperties.getProperty("HIVE_GENERATE_FAILS", "0").trim()
+            val probability = raw.toIntOrNull()
+            require(probability != null && probability in 0..100) {
+                "HIVE_GENERATE_FAILS должен быть целым числом от 0 до 100"
+            }
+            buildConfigField("int", "HIVE_GENERATE_FAILS", probability.toString())
+        }
         release {
+            buildConfigField("int", "HIVE_GENERATE_FAILS", "0")
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
@@ -53,6 +80,9 @@ dependencies {
     // Навигация между экранами внутри одной Activity (NavHost, NavController)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.timber)
+    implementation(libs.okhttp)
+    implementation(libs.yandex.auth)
+    testImplementation(libs.mockwebserver)
     testImplementation(libs.junit)
     // Настоящая org.json для юнит-тестов: в android.jar JSONObject — заглушка
     testImplementation(libs.org.json)

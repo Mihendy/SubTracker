@@ -1,6 +1,9 @@
 package ru.mihendy.subtracker.data
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -16,7 +19,10 @@ import java.io.IOException
 /** Локальный кэш хранит актуальные подписки. Бэкенд получает команды в порядке записи. */
 class SubscriptionRepository(
     private val cache: SubscriptionCache,
-    private val backend: SubscriptionBackend,
+    backend: SubscriptionBackend,
+    credentials: CredentialStore,
+    scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    retryMillis: Long = 3_000,
 ) {
     private val writes = Mutex()
     private val _items = MutableStateFlow<List<Subscription>?>(null)
@@ -25,6 +31,18 @@ class SubscriptionRepository(
         onUndeliveredElement = { returnSyncError() },
     )
 
+    private val sync = SubscriptionSync(
+        cache, backend, credentials, scope, retryMillis,
+        accept = { sent, remote ->
+            writes.withLock {
+                withContext(NonCancellable) {
+                    _items.value = cache.accept(sent, remote)
+                }
+            }
+        },
+        onError = ::returnSyncError,
+    )
+    val syncState = sync.state
     val items = _items.asStateFlow()
 
     /** Одноразовые ошибки синхронизации, в том числе когда список закрыт редактором. */
@@ -41,56 +59,34 @@ class SubscriptionRepository(
         (_items.value ?: load()).firstOrNull { it.uid == id }
 
     /** Результат отражает локальную запись, которую можно использовать без сети. */
-    suspend fun save(subscription: Subscription): Boolean = write(
-        persist = { cache.save(subscription) },
-        sendToBackend = { snapshot ->
-            backend.save(snapshot.first { it.uid == subscription.uid })
-        },
-    )
+    suspend fun save(subscription: Subscription): Boolean = write { cache.save(subscription) }
 
-    suspend fun delete(id: SubscriptionId): Boolean = write(
-        persist = { cache.delete(id) },
-        sendToBackend = { backend.delete(id) },
-    )
+    suspend fun delete(id: SubscriptionId): Boolean = write { cache.delete(id) }
 
-    /** Сетевой снимок пока учебный. Слияние данных появится при подключении API. */
-    suspend fun refreshFromBackend() {
-        sync { backend.load() }
-    }
+    suspend fun connect(credentials: SyncCredentials) = sync.configure(credentials)
+
+    suspend fun disconnect() = sync.configure(null)
+
+    suspend fun refreshFromBackend() = sync.request()
 
     private suspend fun loadIfNeeded(): List<Subscription> =
         _items.value ?: cache.load().also { _items.value = it }
 
-    private suspend fun write(
-        persist: suspend () -> List<Subscription>?,
-        sendToBackend: suspend (List<Subscription>) -> Unit,
-    ): Boolean = writes.withLock {
-        val updated = try {
-            loadIfNeeded()
-            currentCoroutineContext().ensureActive()
-            // Запись файла и публикация снимка завершаются вместе при отмене экрана.
-            withContext(NonCancellable) {
-                persist()?.also { _items.value = it }
+    private suspend fun write(persist: suspend () -> List<Subscription>?): Boolean {
+        try {
+            writes.withLock {
+                loadIfNeeded()
+                currentCoroutineContext().ensureActive()
+                withContext(NonCancellable) {
+                    persist()?.also { _items.value = it }
+                } ?: return false
             }
         } catch (e: IOException) {
             currentCoroutineContext().ensureActive()
             Timber.e(e, "Не удалось записать подписки в кэш")
             return false
         }
-        currentCoroutineContext().ensureActive()
-        if (updated == null) return false
-
-        sync { sendToBackend(updated) }
-        true
-    }
-
-    private suspend fun sync(operation: suspend () -> Unit) {
-        try {
-            operation()
-        } catch (e: IOException) {
-            currentCoroutineContext().ensureActive()
-            Timber.w(e, "Не удалось синхронизировать подписки")
-            events.send(Unit)
-        }
+        sync.request()
+        return true
     }
 }

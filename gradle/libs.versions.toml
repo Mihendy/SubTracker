@@ -11,9 +11,14 @@ composeBom = "2026.09.00"
 timber = "5.0.1"
 coreSplashscreen = "1.2.0"
 orgJson = "20240303"
+okhttp = "4.12.0"
+yandexAuth = "3.3.0"
 navigationCompose = "2.10.2"
 
 [libraries]
+yandex-auth = { module = "com.yandex.android:authsdk", version.ref = "yandexAuth" }
+okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+mockwebserver = { module = "com.squareup.okhttp3:mockwebserver", version.ref = "okhttp" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 org-json = { group = "org.json", name = "json", version.ref = "orgJson" }

@@ -6,7 +6,10 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
 import androidx.lifecycle.Lifecycle
@@ -18,6 +21,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import ru.mihendy.subtracker.R
+import ru.mihendy.subtracker.data.SyncStatus
 import ru.mihendy.subtracker.data.SubscriptionId
 
 @Composable
@@ -27,6 +31,8 @@ fun SubscriptionListRoute(
     modifier: Modifier = Modifier,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
+    val syncState by model.syncState.collectAsStateWithLifecycle()
+    var showSyncSettings by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val snackbarMutex = remember { Mutex() }
     val resources = LocalResources.current
@@ -82,10 +88,26 @@ fun SubscriptionListRoute(
         )
     }
 
+    if (showSyncSettings) {
+        SyncSettings(
+            state = syncState,
+            onConnect = model::connect,
+            onDisconnect = model::disconnect,
+            onDismiss = { showSyncSettings = false },
+        )
+    }
+
     SubscriptionListScreen(
         state = state,
         snackbarHostState = snackbar,
         onAction = model::dispatch,
         modifier = modifier,
+        onOpenSync = {
+            showSyncSettings = true
+            when (syncState.status) {
+                SyncStatus.CloudDenied, SyncStatus.Failed, SyncStatus.Synced -> model.refresh()
+                else -> Unit
+            }
+        },
     )
 }

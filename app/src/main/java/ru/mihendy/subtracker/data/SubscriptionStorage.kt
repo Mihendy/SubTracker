@@ -3,6 +3,7 @@ package ru.mihendy.subtracker.data
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONException
+import org.json.JSONObject
 import timber.log.Timber
 import java.io.File
 import java.io.IOException
@@ -23,7 +24,7 @@ import java.time.LocalDate
  *   не меняется при последующих add/remove;
  * - [load] полностью заменяет содержимое памяти данными из файла:
  *   - файла нет → пустой список, это не ошибка (первый запуск);
- *   - файл не читается или это не JSON-массив → IOException, подписки в памяти сохраняются;
+ *   - файл не читается или это повреждённый снимок → IOException, подписки в памяти сохраняются;
  *   - отдельные битые элементы пропускаются, их число возвращается;
  *   - повторяющиеся `uid` в файле — остаётся последняя запись (как при [add]);
  *   - после чтения вызывается [purgeExpired], удалённые просроченные подписки
@@ -38,6 +39,9 @@ class SubscriptionStorage(private val file: File) {
 
     /** Хранилище в стандартном файле `filesDir/subscriptions.json` приложения. */
     constructor(context: Context) : this(File(context.filesDir, FILE_NAME))
+
+    internal var journal = SyncJournal()
+        private set
 
     private val _items = mutableListOf<Subscription>()
 
@@ -107,14 +111,14 @@ class SubscriptionStorage(private val file: File) {
     }
 
     /**
-     * Записывает все подписки в файл JSON-массивом.
+     * Записывает подписки в файл.
      *
      * @return `true`, если файл записан; `false`, если запись не удалась
      *   (ошибка уже залогирована, данные в памяти не теряются).
      */
     fun save(): Boolean {
         return try {
-            writeSnapshot(_items)
+            writeSnapshot(_items, journal)
             true
         } catch (e: IOException) {
             Timber.e(e, "Не удалось записать %d подписок в %s", _items.size, file.path)
@@ -123,21 +127,24 @@ class SubscriptionStorage(private val file: File) {
     }
 
     /** Заменяет файл атомарно и обновляет память только после успешной записи. */
-    fun replace(items: List<Subscription>) {
+    fun replace(items: List<Subscription>) = replace(items, SyncJournal())
+
+    internal fun replace(items: List<Subscription>, next: SyncJournal) {
         val snapshot = items.associateBy { it.uid }.values.toList()
-        writeSnapshot(snapshot)
+        writeSnapshot(snapshot, next)
+        journal = next
         _items.clear()
         _items.addAll(snapshot)
     }
 
-    private fun writeSnapshot(items: List<Subscription>) {
+    private fun writeSnapshot(items: List<Subscription>, next: SyncJournal) {
         val array = JSONArray()
         items.forEach { array.put(it.json) }
         val target = file.absoluteFile.toPath()
         val directory = Files.createDirectories(target.parent)
         val temporary = Files.createTempFile(directory, "subscriptions-", ".tmp")
         try {
-            Files.write(temporary, array.toString().toByteArray(Charsets.UTF_8))
+            Files.write(temporary, next.json(array).toString().toByteArray(Charsets.UTF_8))
             Files.move(temporary, target, ATOMIC_MOVE, REPLACE_EXISTING)
         } finally {
             try {
@@ -155,19 +162,30 @@ class SubscriptionStorage(private val file: File) {
      *
      * @param today дата для [purgeExpired] и [rollForward]; параметр нужен для тестов.
      * @return число пропущенных битых записей.
-     * @throws IOException если файл не удалось прочитать как JSON-массив.
+     * @throws IOException если файл не удалось прочитать как снимок или старый JSON-массив.
      */
     fun load(today: LocalDate = LocalDate.now()): Int {
         if (!file.exists()) {
+            journal = SyncJournal()
             _items.clear()
             Timber.i("Файла %s нет — начинаем с пустого списка", file.path)
             return 0
         }
 
-        val array = try {
-            JSONArray(file.readText())
+        val text = file.readText()
+        val array: JSONArray
+        val restored: SyncJournal?
+        try {
+            if (text.trimStart().startsWith("[")) {
+                array = JSONArray(text)
+                restored = null
+            } else {
+                val json = JSONObject(text)
+                array = json.getJSONArray("items")
+                restored = SyncJournal.parse(json)
+            }
         } catch (e: JSONException) {
-            throw IOException("В ${file.path} не JSON-массив", e)
+            throw IOException("В ${file.path} повреждённый снимок", e)
         }
 
         _items.clear()
@@ -179,6 +197,13 @@ class SubscriptionStorage(private val file: File) {
         if (skipped > 0) Timber.w("Пропущено битых записей: %d", skipped)
         purgeExpired(today)
         rollForward(today)
+        // В модуле 6 все подписки были только локальными. Берём время старого файла,
+        // чтобы повторная загрузка не превращала их в новые правки.
+        val timestamp = file.lastModified() / 1000
+        journal = restored ?: SyncJournal(
+            pending = _items.map { PendingChange(it.uid, it, timestamp) },
+            lastChange = timestamp,
+        )
         Timber.i("Загружено подписок: %d из %s", _items.size, file.path)
         return skipped
     }

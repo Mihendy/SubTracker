@@ -29,7 +29,7 @@ class SubscriptionCache(
         val normalized = item.rolledForward(LocalDate.now())
         val index = items.indexOfFirst { it.uid == item.uid }
         if (index == -1) items.add(normalized) else items[index] = normalized
-        storage.replace(items)
+        storage.replace(items, storage.journal.enqueue(item.uid, normalized))
         storage.items
     }
 
@@ -40,9 +40,34 @@ class SubscriptionCache(
         if (updated.size == previous.size) {
             null
         } else {
-            storage.replace(updated)
+            storage.replace(updated, storage.journal.enqueue(id, null))
             storage.items
         }
+    }
+
+    internal suspend fun journal(): SyncJournal = access { storage.journal }
+
+    internal suspend fun bind(owner: String) = access {
+        // До первого входа часть записей могла истечь или изменить дату платежа.
+        val journal = storage.journal
+        val changes = journal.pending.associateBy { it.id }
+        val now = java.time.Instant.now().epochSecond
+        val initial = storage.items.map { item ->
+            PendingChange(item.uid, item, changes[item.uid]?.changedAt ?: now)
+        }
+        storage.replace(storage.items, journal.copy(owner = owner, pending = initial))
+    }
+
+    /** Запрос мог выполняться долго. За это время в конце очереди появились новые правки. */
+    internal suspend fun accept(
+        sent: PendingChange?,
+        remote: SyncResult,
+    ): List<Subscription> = access {
+        val journal = storage.journal
+        val next = if (sent == null) journal else journal.confirmed(sent, remote.deletedAt)
+        val items = next.applyTo(remote.items)
+        if (next != journal || items != storage.items) storage.replace(items, next)
+        storage.items
     }
 
     private suspend fun <T> access(operation: () -> T): T = mutex.withLock {
