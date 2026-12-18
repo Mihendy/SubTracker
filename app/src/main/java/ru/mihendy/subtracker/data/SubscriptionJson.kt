@@ -75,23 +75,17 @@ fun Subscription.Companion.parse(json: JSONObject): Subscription? {
     val importance = json.optEnum<Importance>(KEY_IMPORTANCE)
         ?: if (!json.has(KEY_IMPORTANCE)) Importance.NORMAL else return null
     val endDate = json.optEpochDay(KEY_END_DATE)
-    if (endDate == null && json.has(KEY_END_DATE)) return null
+    if (endDate == null && !json.isNull(KEY_END_DATE)) return null
 
-    val color = when (val raw = json.opt(KEY_COLOR)) {
-        null -> null
-        is Int -> raw
-        else -> return null
-    }
+    val color = json.opt(KEY_COLOR) as? Int
+    if (color == null && !json.isNull(KEY_COLOR)) return null
     val isActive = when (val raw = json.opt(KEY_IS_ACTIVE)) {
         null -> true
         is Boolean -> raw
         else -> return null
     }
-    val note = when (val raw = json.opt(KEY_NOTE)) {
-        null -> null
-        is String -> raw
-        else -> return null
-    }
+    val note = json.opt(KEY_NOTE) as? String
+    if (note == null && !json.isNull(KEY_NOTE)) return null
 
     return Subscription(
         uid = SubscriptionId(uid),

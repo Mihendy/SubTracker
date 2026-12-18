@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -16,8 +17,9 @@ import androidx.navigation.navArgument
 import ru.mihendy.subtracker.data.SubscriptionId
 import ru.mihendy.subtracker.data.SubscriptionRepository
 import ru.mihendy.subtracker.ui.edit.EditSubscriptionRoute
+import ru.mihendy.subtracker.ui.edit.EditSubscriptionViewModel
 import ru.mihendy.subtracker.ui.list.SubscriptionListRoute
-import ru.mihendy.subtracker.ui.list.SubscriptionListStore
+import ru.mihendy.subtracker.ui.list.SubscriptionListViewModel
 
 /**
  * Маршруты приложения — строки, по которым NavHost находит экран.
@@ -51,7 +53,6 @@ private object Routes {
 @Composable
 fun SubTrackerNavHost(
     repository: SubscriptionRepository,
-    subscriptionList: SubscriptionListStore,
     modifier: Modifier = Modifier,
     navController: NavHostController = rememberNavController(),
 ) {
@@ -62,7 +63,7 @@ fun SubTrackerNavHost(
     ) {
         composable(Routes.LIST) {
             SubscriptionListRoute(
-                store = subscriptionList,
+                model = viewModel { SubscriptionListViewModel(repository) },
                 onOpen = { id -> navController.openEditor(id) },
             )
         }
@@ -83,10 +84,7 @@ fun SubTrackerNavHost(
 
             Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
                 EditSubscriptionRoute(
-                    loadInitial = { id?.let { repository.get(it) } },
-                    save = repository::save,
-                    // suspend { } — явно говорим, что лямбда приостанавливаемая
-                    delete = if (id == null) null else suspend { repository.delete(id) },
+                    model = viewModel { EditSubscriptionViewModel(id, repository) },
                     // popBackStack до списка, а не просто «назад на один шаг»: если
                     // «Сохранить» нажали дважды, второй вызов ничего не сделает,
                     // вместо того чтобы закрыть ещё и список вместе с приложением

@@ -65,6 +65,7 @@ fun SubscriptionListScreen(
     snackbarHostState: SnackbarHostState,
     onAction: (SubscriptionListAction) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSync: () -> Unit = {},
 ) {
     state.screen.confirming?.let { subscription ->
         AlertDialog(
@@ -84,7 +85,16 @@ fun SubscriptionListScreen(
     }
     Scaffold(
         modifier = modifier,
-        topBar = { TopAppBar(title = { Text(stringResource(R.string.list_title)) }) },
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.list_title)) },
+                actions = {
+                    TextButton(onClick = onOpenSync) {
+                        Text(stringResource(R.string.sync_title))
+                    }
+                },
+            )
+        },
         floatingActionButton = {
             FloatingActionButton(onClick = { onAction(SubscriptionListAction.Open(null)) }) {
                 Icon(
