@@ -1,0 +1,16 @@
+<resources>
+    <string name="sync_title">Синхронизация</string>
+    <string name="sync_offline">После входа подписки на телефоне и в облаке объединятся.</string>
+    <string name="sync_busy">Синхронизация…</string>
+    <string name="sync_done">Подписки синхронизированы</string>
+    <string name="sync_retrying">Повторим попытку автоматически.</string>
+    <string name="sync_unauthorized">Яндекс не подтвердил вход. Выйдите и войдите снова.</string>
+    <string name="sync_cloud_denied">Облако отклонило доступ. Подписки сохранены на телефоне.</string>
+    <string name="sync_account_mismatch">Подписки привязаны к другому Яндекс ID.</string>
+    <string name="sync_failed">Не удалось обновить подписки.</string>
+    <string name="sync_yandex">Войти с Яндекс ID</string>
+    <string name="sync_yandex_setup">Вход через Яндекс ID недоступен.</string>
+    <string name="sync_yandex_failed">Не удалось войти в Яндекс ID.</string>
+    <string name="sync_disconnect">Выйти</string>
+    <string name="sync_close">Закрыть</string>
+</resources>

@@ -23,10 +23,7 @@ class MainActivity : ComponentActivity() {
         val graph = (application as SubTrackerApp).graph
         setContent {
             SubTrackerTheme {
-                SubTrackerNavHost(
-                    repository = graph.repository,
-                    subscriptionList = graph.subscriptionList,
-                )
+                SubTrackerNavHost(repository = graph.repository)
             }
         }
     }
