@@ -7,8 +7,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -25,7 +28,7 @@ class SubscriptionRepository(
     retryMillis: Long = 3_000,
 ) {
     private val writes = Mutex()
-    private val _items = MutableStateFlow<List<Subscription>?>(null)
+    private val loaded = CompletableDeferred<Unit>()
     private val events = Channel<Unit>(
         capacity = Channel.UNLIMITED,
         onUndeliveredElement = { returnSyncError() },
@@ -36,14 +39,19 @@ class SubscriptionRepository(
         accept = { sent, remote ->
             writes.withLock {
                 withContext(NonCancellable) {
-                    _items.value = cache.accept(sent, remote)
+                    cache.accept(sent, remote)
+                    loaded.complete(Unit)
                 }
             }
         },
         onError = ::returnSyncError,
     )
     val syncState = sync.state
-    val items = _items.asStateFlow()
+    // До завершения импорта нельзя показывать пустую таблицу как загруженный список.
+    val items = flow {
+        loaded.await()
+        emitAll(cache.changes)
+    }.stateIn(scope, SharingStarted.Eagerly, null)
 
     /** Одноразовые ошибки синхронизации, в том числе когда список закрыт редактором. */
     val syncErrors = events.receiveAsFlow()
@@ -53,10 +61,10 @@ class SubscriptionRepository(
         events.trySend(Unit)
     }
 
-    suspend fun load(): List<Subscription> = writes.withLock { loadIfNeeded() }
+    suspend fun load(): List<Subscription> = writes.withLock { cache.load().also { loaded.complete(Unit) } }
 
     suspend fun get(id: SubscriptionId): Subscription? =
-        (_items.value ?: load()).firstOrNull { it.uid == id }
+        cache.get(id).also { loaded.complete(Unit) }
 
     /** Результат отражает локальную запись, которую можно использовать без сети. */
     suspend fun save(subscription: Subscription): Boolean = write { cache.save(subscription) }
@@ -69,16 +77,12 @@ class SubscriptionRepository(
 
     suspend fun refreshFromBackend() = sync.request()
 
-    private suspend fun loadIfNeeded(): List<Subscription> =
-        _items.value ?: cache.load().also { _items.value = it }
-
     private suspend fun write(persist: suspend () -> List<Subscription>?): Boolean {
         try {
             writes.withLock {
-                loadIfNeeded()
                 currentCoroutineContext().ensureActive()
                 withContext(NonCancellable) {
-                    persist()?.also { _items.value = it }
+                    persist()?.also { loaded.complete(Unit) }
                 } ?: return false
             }
         } catch (e: IOException) {

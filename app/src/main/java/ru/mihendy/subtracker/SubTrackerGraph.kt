@@ -2,7 +2,10 @@ package ru.mihendy.subtracker
 
 import android.content.Context
 import androidx.core.content.edit
-import kotlinx.coroutines.Dispatchers
+import androidx.room.Room
+import ru.mihendy.subtracker.data.local.MIGRATION_1_2
+import ru.mihendy.subtracker.data.local.RoomCacheStore
+import ru.mihendy.subtracker.data.local.SubTrackerDatabase
 import ru.mihendy.subtracker.data.EncryptedCredentialStore
 import ru.mihendy.subtracker.data.HiveBackend
 import ru.mihendy.subtracker.data.SubscriptionCache
@@ -20,7 +23,12 @@ class SubTrackerGraph(context: Context) {
             preferences.edit { putString("installation", it) }
         }
         SubscriptionRepository(
-            cache = SubscriptionCache(SubscriptionStorage(app), Dispatchers.IO),
+            cache = SubscriptionCache(RoomCacheStore(
+                Room.databaseBuilder(app, SubTrackerDatabase::class.java, "subscriptions.db")
+                    .addMigrations(MIGRATION_1_2)
+                    .build(),
+                SubscriptionStorage(app),
+            )),
             backend = HiveBackend(
                 deviceId = device,
                 bearerToken = BuildConfig.HIVE_BEARER_TOKEN,

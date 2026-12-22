@@ -49,7 +49,21 @@ class SubscriptionRepositoryTest {
     private fun repository(backend: SubscriptionBackend = TestBackend(), retry: Long = 50) =
         SubscriptionRepository(cache(), backend, store, scope, retry)
 
-    private fun cache() = SubscriptionCache(SubscriptionStorage(file()), Dispatchers.IO)
+    private fun cache() = SubscriptionCache(object : CacheStore {
+        private val storage = SubscriptionStorage(file())
+        override val changes = kotlinx.coroutines.flow.MutableStateFlow(emptyList<Subscription>())
+        override suspend fun initialize() {
+            storage.load()
+            changes.value = storage.items
+        }
+        override suspend fun items() = storage.items
+        override suspend fun get(id: SubscriptionId) = storage.items.firstOrNull { it.uid == id }
+        override suspend fun journal() = storage.journal
+        override suspend fun replace(items: List<Subscription>, journal: SyncJournal) {
+            storage.replace(items, journal)
+            changes.value = storage.items
+        }
+    })
 
     private open class TestBackend : SubscriptionBackend {
         val commands = mutableListOf<PendingChange>()
@@ -63,6 +77,12 @@ class SubscriptionRepositoryTest {
             }
             return SyncResult(remote.values.toList())
         }
+    }
+
+    private suspend fun SubscriptionRepository.awaitItems(
+        match: (List<Subscription>) -> Boolean,
+    ): List<Subscription> = withTimeout(3000) {
+        checkNotNull(items.first { it != null && match(it) })
     }
 
     private suspend fun SubscriptionRepository.awaitStatus(status: SyncStatus) {
@@ -82,7 +102,7 @@ class SubscriptionRepositoryTest {
         val repository = repository()
         assertNull(repository.items.value)
         repository.load()
-        assertEquals(emptyList<Subscription>(), repository.items.value)
+        assertEquals(emptyList<Subscription>(), repository.awaitItems { it == emptyList<Subscription>() })
     }
 
     @Test
@@ -90,12 +110,12 @@ class SubscriptionRepositoryTest {
         val a = sub("A")
         val repository = repository()
         assertTrue(repository.save(a))
-        assertEquals(listOf(a), repository.items.value)
+        assertEquals(listOf(a), repository.awaitItems { it == listOf(a) })
 
         // Новый репозиторий читает то же самое из файла
         val reopened = repository()
         reopened.load()
-        assertEquals(listOf(a), reopened.items.value)
+        assertEquals(listOf(a), reopened.awaitItems { it == listOf(a) })
     }
 
     @Test
@@ -107,7 +127,7 @@ class SubscriptionRepositoryTest {
         val b = sub("B")
         val repository = repository()
         repository.save(b)
-        assertEquals(listOf(a, b), repository.items.value)
+        assertEquals(listOf(a, b), repository.awaitItems { it == listOf(a, b) })
     }
 
     @Test
@@ -129,11 +149,11 @@ class SubscriptionRepositoryTest {
         repository.save(b)
 
         assertTrue(repository.delete(a.uid))
-        assertEquals(listOf(b), repository.items.value)
+        assertEquals(listOf(b), repository.awaitItems { it == listOf(b) })
 
         val reopened = repository()
         reopened.load()
-        assertEquals(listOf(b), reopened.items.value)
+        assertEquals(listOf(b), reopened.awaitItems { it == listOf(b) })
     }
 
     @Test
@@ -141,7 +161,7 @@ class SubscriptionRepositoryTest {
         val repository = repository()
         repository.save(sub("A"))
         assertFalse(repository.delete(SubscriptionId("нет-такого")))
-        assertEquals(1, repository.items.value?.size)
+        assertEquals(1, repository.awaitItems { it.size == 1 }.size)
     }
 
     @Test
@@ -152,7 +172,7 @@ class SubscriptionRepositoryTest {
         repository.save(a)
         repository.delete(a.uid)
         repository.save(a)
-        assertEquals(listOf(a), repository.items.value)
+        assertEquals(listOf(a), repository.awaitItems { it == listOf(a) })
     }
 
     @Test
@@ -171,9 +191,9 @@ class SubscriptionRepositoryTest {
         val past = sub("A").copy(nextPaymentDate = LocalDate.now().minusDays(10))
         val repository = repository()
         repository.save(past)
-        val saved = repository.items.value?.single()?.nextPaymentDate
+        val saved = repository.awaitItems { it.size == 1 }.single().nextPaymentDate
         assertEquals(past.rolledForward(LocalDate.now()).nextPaymentDate, saved)
-        assertFalse(saved?.isBefore(LocalDate.now()) ?: true)
+        assertFalse(saved.isBefore(LocalDate.now()))
     }
     @Test
     fun cacheSupportsSnapshotsAndOperationsById() = runBlocking {
@@ -200,7 +220,7 @@ class SubscriptionRepositoryTest {
         val b = sub("B")
         val saved = listOf(async { repository.save(a) }, async { repository.save(b) }).awaitAll()
         assertTrue(saved.all { it })
-        val snapshot = repository.items.value.orEmpty()
+        val snapshot = repository.awaitItems { it.size == 2 }
         assertEquals(setOf(a, b), snapshot.toSet())
         assertTrue(repository.delete(a.uid))
         withTimeout(3000) {
@@ -222,7 +242,7 @@ class SubscriptionRepositoryTest {
         assertEquals(listOf(a), repository.load())
         repository.connect(auth)
         repository.awaitStatus(SyncStatus.Retrying)
-        assertEquals(listOf(a), repository.items.value)
+        assertEquals(listOf(a), repository.awaitItems { it == listOf(a) })
         withTimeout(1_000) { repository.syncErrors.first() }
         assertNull(withTimeoutOrNull(100) { repository.syncErrors.first() })
     }
@@ -280,7 +300,7 @@ class SubscriptionRepositoryTest {
         withTimeout(1000) { blocked.await() }
         repository.save(a.copy(name = "A2"))
         repository.delete(a.uid)
-        assertTrue(repository.items.value.orEmpty().isEmpty())
+        assertTrue(repository.awaitItems { it.isEmpty() }.isEmpty())
         release.complete(Unit)
         repository.awaitStatus(SyncStatus.Retrying)
         repository.awaitStatus(SyncStatus.Synced)
@@ -322,7 +342,7 @@ class SubscriptionRepositoryTest {
         assertEquals(5, expected.size)
         assertEquals(expected, backend.remote.values.toSet())
         assertEquals(expected, cache().load().toSet())
-        assertEquals(expected, repo.items.value?.toSet())
+        assertEquals(expected, repo.awaitItems { it.toSet() == expected }.toSet())
         assertEquals(local, backend.commands.map { it.item })
         assertTrue(cache().journal().pending.isEmpty())
     }
