@@ -3,6 +3,7 @@ import java.util.Properties
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ksp)
 }
 
 val localProperties = Properties().apply {
@@ -17,6 +18,7 @@ require(hiveToken.all { it.isLetterOrDigit() || it in "._~+-/=" }) {
 }
 
 android {
+    sourceSets["androidTest"].assets.directories.add("schemas")
     namespace = "ru.mihendy.subtracker"
     compileSdk {
         version = release(37)
@@ -66,6 +68,11 @@ android {
 }
 
 dependencies {
+    implementation(libs.room.runtime)
+    ksp(libs.room.compiler)
+    // Room MigrationTestHelper использует serialization-json 1.8.1 из тестового APK.
+    debugImplementation(libs.serialization.core)
+    androidTestImplementation(libs.room.testing)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
@@ -92,4 +99,8 @@ dependencies {
     androidTestImplementation(libs.androidx.junit)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
+}
+
+ksp {
+    arg("room.schemaLocation", file("schemas").absolutePath)
 }
